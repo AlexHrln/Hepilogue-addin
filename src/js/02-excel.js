@@ -26,20 +26,15 @@
     return calc;
   }
 
-  /* Tables demandées + opération et mois du tableau de bord. */
-  X.readAll = function (names) {
+  /* Lecture des tables demandées. */
+  X.readTables = function (names) {
     return Excel.run(async ctx => {
-      const wb = ctx.workbook, d = Hepi.config.dashboard;
-      const refs = names.map(n => wb.tables.getItemOrNullObject(n));
-      const nOp = wb.names.getItemOrNullObject(d.nameOperation);
-      const nMois = wb.names.getItemOrNullObject(d.nameMois);
+      const refs = names.map(n => ctx.workbook.tables.getItemOrNullObject(n));
       await ctx.sync();
       const loads = refs.map(t => t.isNullObject ? null : {
         hdr: t.getHeaderRowRange().load('values'),
         body: t.getDataBodyRange().load(['values', 'formulasR1C1', 'rowCount'])
       });
-      const rOp = nOp.isNullObject ? null : nOp.getRange().load('values');
-      const rMois = nMois.isNullObject ? null : nMois.getRange().load('values');
       await ctx.sync();
       const tables = {};
       names.forEach((n, k) => {
@@ -53,11 +48,42 @@
         });
         tables[n] = { name: n, headers, idx: indexOf(headers), calc, rows };
       });
-      return {
-        tables,
-        op: rOp ? String(rOp.values[0][0] || '') : '',
-        mois: rMois ? String(rMois.values[0][0] || '') : ''
+      return tables;
+    });
+  };
+
+  /* Ce qu'il faut pour savoir de quelle opération relève l'onglet actif :
+   * son nom, ses noms locaux Nom_operation / Mois_en_cours, les noms du classeur et la feuille qu'ils visent, la cellule du mois. */
+  X.readContext = function () {
+    const d = Hepi.config.dashboard;
+    return Excel.run(async ctx => {
+      const wb = ctx.workbook;
+      const ws = wb.worksheets.getActiveWorksheet();
+      ws.load('name');
+      const moisCell = ws.getRange(d.moisCell).load('values');
+      const names = {
+        localOp: ws.names.getItemOrNullObject(d.nameOperation),
+        localMois: ws.names.getItemOrNullObject(d.nameMois),
+        globalOp: wb.names.getItemOrNullObject(d.nameOperation),
+        globalMois: wb.names.getItemOrNullObject(d.nameMois)
       };
+      for (const k in names) names[k].load('type');
+      await ctx.sync();
+      const ranges = {};
+      for (const k in names) {
+        const n = names[k];
+        if (n.isNullObject || n.type !== 'Range') continue;
+        const r = n.getRange();
+        r.load('values'); r.worksheet.load('name');
+        ranges[k] = r;
+      }
+      await ctx.sync();
+      const out = { sheet: ws.name, moisCell: moisCell.values[0][0] };
+      for (const k in names) {
+        out[k] = ranges[k] ? ranges[k].values[0][0] : '';
+        out[k + 'Sheet'] = ranges[k] ? ranges[k].worksheet.name : '';
+      }
+      return out;
     });
   };
 
@@ -146,13 +172,71 @@
     });
   };
 
-  /* Prévenir le panneau quand l'opération ou le mois du tableau de bord change, ou quand une table change. */
-  X.watch = function (tableNames, onDashboard, onTables) {
+  /* Supprime une ligne, retrouvée par ses valeurs. */
+  X.deleteRow = function (table, req) {
     return Excel.run(async ctx => {
-      const ws = ctx.workbook.worksheets.getItemOrNullObject(Hepi.config.dashboard.sheet);
+      const t = ctx.workbook.tables.getItem(table);
+      const hdr = t.getHeaderRowRange().load('values');
+      const body = t.getDataBodyRange().load(['values', 'formulasR1C1', 'rowCount']);
+      await ctx.sync();
+      const headers = hdr.values[0].map(h => String(h).trim());
+      const idx = indexOf(headers);
+      const calc = detectCalc(body.formulasR1C1, body.values);
+      const i = locate(body.values, idx, req.base, req.hint);
+      if (i < 0) return { status: 'changed' };
+      if (body.rowCount === 1) {
+        // Une table garde au moins une ligne : on la vide (hors colonnes calculées)
+        headers.forEach((h, j) => { if (calc[j] === undefined) body.getCell(0, j).values = [['']]; });
+      } else {
+        t.rows.getItemAt(i).delete();
+      }
+      await ctx.sync();
+      return { status: 'ok' };
+    });
+  };
+
+  /* Remplace un libellé dans des colonnes de plusieurs tables, pour une opération (renommage d'un lot ou d'une entreprise).
+   * items = [{ table, filterCol, filterVal, cols, from, to }] ; renvoie le nombre de cellules modifiées. */
+  X.replaceValues = function (items) {
+    return Excel.run(async ctx => {
+      const refs = items.map(it => ctx.workbook.tables.getItemOrNullObject(it.table));
+      await ctx.sync();
+      const loads = refs.map(t => t.isNullObject ? null : { hdr: t.getHeaderRowRange().load('values'), body: t.getDataBodyRange().load('values') });
+      await ctx.sync();
+      let n = 0;
+      items.forEach((it, k) => {
+        const l = loads[k];
+        if (!l) return;
+        const idx = indexOf(l.hdr.values[0].map(h => String(h).trim()));
+        const fj = idx[it.filterCol];
+        l.body.values.forEach((row, i) => {
+          if (fj !== undefined && !U.same(row[fj], it.filterVal)) return;
+          it.cols.forEach(c => {
+            const j = idx[c];
+            if (j !== undefined && U.same(row[j], it.from)) { writeCell(l.body.getCell(i, j), it.to, true); n++; }
+          });
+        });
+      });
+      await ctx.sync();
+      return n;
+    });
+  };
+
+  /* Prévenir le panneau quand l'onglet actif change ou qu'une cellule change (mois de l'onglet),
+   * et quand une table est modifiée (par un collègue ou par l'extraction). */
+  X.watch = function (tableNames, onContext, onTables) {
+    return Excel.run(async ctx => {
+      const wss = ctx.workbook.worksheets;
+      wss.onActivated.add(onContext);
+      if (Office.context.requirements.isSetSupported('ExcelApi', '1.9')) {
+        wss.onChanged.add(onContext);
+      } else {
+        wss.load('items/name');
+        await ctx.sync();
+        wss.items.forEach(w => w.onChanged.add(onContext));
+      }
       const refs = tableNames.map(n => ctx.workbook.tables.getItemOrNullObject(n));
       await ctx.sync();
-      if (!ws.isNullObject) ws.onChanged.add(onDashboard);
       refs.forEach(t => { if (!t.isNullObject) t.onChanged.add(onTables); });
       await ctx.sync();
     });
