@@ -5,8 +5,20 @@ Il fonctionne dans Excel pour Microsoft 365 (Mac, Windows, web) sur le classeur 
 
 ## Ce que fait le panneau
 
+**L'opération de l'onglet actif**
+- Le panneau affiche l'opération de l'onglet où vous êtes. Changez d'onglet : il suit. Sur un onglet sans opération (indices, tables…), il garde la dernière.
+- Il reconnaît l'onglet d'une opération :
+  1. par ses noms locaux `Nom_operation` et `Mois_en_cours` — un onglet créé en copiant le tableau de bord (clic droit › Déplacer ou copier › Créer une copie) les a d'office ;
+  2. sinon par les noms du classeur, s'ils pointent vers cet onglet ;
+  3. sinon par le nom de l'onglet, s'il correspond à une opération connue (majuscules, espaces et tirets ignorés : « Fourmies Jeanne III » = FOURMIES-JEANNEIII).
+- Le mois est celui de l'onglet (cellule `Mois_en_cours`, ou C3). On peut en choisir un autre dans l'en-tête du panneau.
+- Si l'onglet change pendant une saisie, la fiche reste ouverte ; le panneau passe à la nouvelle opération quand vous la quittez.
+
+**Situations sans date de réception**
+- Un bandeau orange s'affiche quand une situation chargée pour l'opération affichée n'a pas de `Date_Réception` dans BDD_Paiements : ses paiements ne sont rattachés à aucun mois et manquent au tableau de bord. Le bandeau ne concerne que l'opération affichée.
+- « Compléter » liste ces situations (par fichier PDF) et propose la date lue à la fin du nom du fichier (`…___260612.pdf` → 12/06/2026), à vérifier avant d'enregistrer. La date est écrite sur toutes les lignes de la situation.
+
 **Paiements du mois**
-- Le panneau suit l'opération et le mois choisis dans le tableau de bord (cellules nommées `Nom_operation` et `Mois_en_cours`). Si vous les changez, il se met à jour.
 - Il liste les entreprises payées ce mois-ci, mandataire puis sous-traitants, lot par lot. Quand une entreprise a plusieurs lignes dans BDD_Paiements pour le même mois et le même lot, elles sont cumulées en une seule, comme dans le tableau de bord.
 - Une entreprise s'ouvre en fiche avec les montants cumulés du mois et les champs corrigés :
   - avancement total, part propre, révision et avance HT, par taux de TVA ;
@@ -19,12 +31,14 @@ Quand plusieurs lignes sont cumulées, une correction est reportée sur la derni
 
 Les montants se saisissent à la française (`12 345,67`) ou par calcul (`=1000*1,2`).
 
-**Référentiel** (ajouts uniquement)
+**Référentiel** — lots et entreprises de l'opération affichée
+- Toucher un lot ou une entreprise ouvre sa fiche : modifiez puis « Enregistrer », ou « Supprimer ».
+- Renommer un lot ou une entreprise : le panneau indique où l'ancien nom est utilisé (entreprises, paiements, avancement de la même opération) et propose de le remplacer partout. Sans ce report, ces lignes ne seraient plus rattachées dans le tableau de bord.
+- Supprimer : le panneau prévient si le nom est encore utilisé. Seule la ligne du référentiel est supprimée ; les paiements et l'avancement ne sont jamais supprimés.
+- Un doublon (même lot, ou même entreprise sur le même lot, dans l'opération) est refusé.
 - Ajouter une opération : elle est inscrite dans la liste des opérations reconnues par l'extraction (feuille masquée « Liste des opérations »). Elle apparaît dans le tableau de bord dès son premier lot, que le panneau propose d'ajouter aussitôt.
 - Ajouter un lot dans BDD_Marches, avec ses montants et sa révision.
 - Ajouter une entreprise dans BDD_ST : mandataire ou sous-traitant, montants, avance.
-
-Pour modifier un élément existant du référentiel, passez par la table.
 
 ## Ce que le panneau ne fait pas
 
@@ -34,7 +48,7 @@ Il ne calcule rien et ne contrôle rien. Il écrit dans les tables ; Excel recal
 
 - Les colonnes calculées ne sont jamais écrites. Sur une ligne ajoutée, leurs formules sont recopiées.
 - Seules les cellules modifiées sont écrites.
-- Avant d'écrire, la table est relue et la ligne retrouvée par ses valeurs. Si un collègue a modifié la même valeur entre-temps, le panneau demande laquelle garder.
+- Avant d'écrire, la table est relue et la ligne retrouvée par ses valeurs. Si un collègue l'a modifiée entre-temps, rien n'est écrit et le panneau le signale.
 - Un texte qui ressemble à un nombre ou à une date (n° de facture `25-02-34`) reste du texte.
 - Aucune colonne n'est ajoutée aux tables : le flux Power Automate n'est pas concerné.
 - Aucune donnée ne quitte le classeur. **Ne déposez jamais le classeur dans le dossier hébergé.**
@@ -81,8 +95,13 @@ Le fichier `manifest-production.xml` est créé. À défaut, remplacez dans `man
 Tout est dans `src/js/00-config.js` :
 - `paiement.matrix` et `paiement.fields` : les champs affichés dans la fiche d'un paiement (ajouter ou retirer une ligne suffit) ;
 - `paiement.identity` : les champs demandés pour une nouvelle ligne ;
-- `lot` et `entreprise` : les formulaires d'ajout au référentiel ;
+- `lot` et `entreprise` : les champs des fiches du référentiel ;
 - `tables` et `dashboard` : les noms des tables et des cellules nommées.
 
-Après une modification, remplacez les fichiers hébergés et augmentez le numéro `?v=2.1.0` dans `src/taskpane.html` pour que les postes rechargent la nouvelle version.
+## Mettre à jour le panneau
+
+Les utilisateurs n'ont rien à faire : le manifeste ne contient que l'adresse du panneau, pas son code. Il suffit de remplacer les fichiers sur GitHub et d'augmenter le numéro `?v=…` dans `src/taskpane.html` (il force les postes à recharger les scripts). Chaque poste prend la nouvelle version à la prochaine ouverture du panneau, au plus tard une dizaine de minutes après la publication (délai du cache de GitHub Pages).
+
+Le manifeste ne change que si l'adresse d'hébergement, le nom, les icônes ou le bouton du ruban changent. Dans ce cas : augmentez `<Version>` dans le manifeste, puis rechargez-le dans le centre d'administration, sur la fiche du complément (Applications intégrées).
+
 Si une ancienne version reste affichée sur Mac, quittez Excel et videz le dossier `~/Library/Containers/com.microsoft.Excel/Data/Library/Application Support/Microsoft/Office/16.0/Wef/`.

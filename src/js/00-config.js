@@ -3,7 +3,7 @@
  * il suffit de modifier les listes ci-dessous. */
 window.Hepi = window.Hepi || {};
 
-Hepi.VERSION = '2.1.0';
+Hepi.VERSION = '2.2.0';
 
 Hepi.TVA = ['5,5 %', '10 %', '20 %'];
 
@@ -11,15 +11,20 @@ Hepi.MOIS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet'
   'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 
 Hepi.config = {
-  /* Le panneau suit l'opération et le mois choisis dans le tableau de bord. */
-  dashboard: { sheet: 'Tableau de bord', nameOperation: 'Nom_operation', nameMois: 'Mois_en_cours' },
+  /* Le panneau suit l'onglet actif. Une feuille est l'onglet d'une opération si :
+   *  1. elle porte ses propres noms Nom_operation / Mois_en_cours (copie du tableau de bord), ou
+   *  2. les noms du classeur Nom_operation / Mois_en_cours pointent sur elle, ou
+   *  3. son nom est celui d'une opération connue (le mois est alors lu en C3 s'il y figure).
+   * Sur les autres feuilles (tables, listes…), le panneau garde la dernière opération affichée. */
+  dashboard: { nameOperation: 'Nom_operation', nameMois: 'Mois_en_cours', moisCell: 'C3' },
 
   tables: {
     paiements: 'BDD_Paiements',
     marches: 'BDD_Marches',
     entreprises: 'BDD_ST',
     operations: 'Tableau2',     // feuille masquée « Liste des opérations »
-    indices: 'IndicesBT'
+    indices: 'IndicesBT',
+    avancement: 'BDD_Avancement' // lu seulement pour reporter un renommage de lot
   },
 
   /* ---------- Fiche d'un paiement : uniquement les champs corrigés ---------- */
