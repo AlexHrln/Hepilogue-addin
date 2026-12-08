@@ -40,6 +40,11 @@ Les montants se saisissent à la française (`12 345,67`) ou par calcul (`=1000*
 - Ajouter un lot dans BDD_Marches, avec ses montants et sa révision.
 - Ajouter une entreprise dans BDD_ST : mandataire ou sous-traitant, montants, avance.
 
+**Présentation**
+- L'en-tête reprend un cartouche de plan : l'opération, le mois, le total payé du mois et, s'il y a lieu, les situations sans date de réception. Pendant une saisie, il se réduit à l'opération et au mois.
+- Une valeur corrigée est surlignée en jaune ; l'ancienne valeur s'affiche en dessous.
+- La police (Archivo, licence libre SIL OFL, dans `src/fonts/`) est hébergée avec le panneau : aucun appel à un service extérieur.
+
 ## Ce que le panneau ne fait pas
 
 Il ne calcule rien et ne contrôle rien. Il écrit dans les tables ; Excel recalcule et le tableau de bord affiche le résultat.

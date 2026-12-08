@@ -185,9 +185,9 @@
         : def.type === 'bool' ? h('label', { class: 'fld fld-bool', for: id }, input, h('span', { text: def.label }))
           : h('div', { class: 'fld' + (def.strong ? ' fld-strong' : '') }, h('label', { for: id, class: 'lbl' }, def.label, def.required ? ' *' : ''), input, list);
       if (compact) input.setAttribute('aria-label', def.label);
-      const msg = h('div', { class: 'msg' });
-      if (!compact && def.type !== 'bool') box.appendChild(msg);
-      F.ctl[col] = { def, box, input, fill, msg };
+      const msg = h('div', { class: 'msg' }), was = h('div', { class: 'was' });
+      if (!compact && def.type !== 'bool') { box.appendChild(was); box.appendChild(msg); }
+      F.ctl[col] = { def, box, input, fill, msg, was };
       fill();
       return box;
     };
@@ -225,7 +225,9 @@
         const changed = F.base && !U.same(F.values[col], F.base[col]) && !(F.values[col] === false && U.isBlank(F.base[col]));
         c.box.classList.toggle('changed', !!changed);
         c.box.classList.toggle('bad', !!F.errors[col]);
-        c.input.title = changed ? 'Avant : ' + (U.display(F.base[col], c.def.type) || '(vide)') : '';
+        const before = changed ? 'Avant : ' + (U.display(F.base[col], c.def.type) || 'vide') : '';
+        c.input.title = before;
+        c.was.textContent = F.errors[col] ? '' : before;
         c.msg.textContent = F.errors[col] || '';
       }
     }
@@ -242,11 +244,13 @@
   function head(title, sub) {
     return h('div', { class: 'head' },
       h('button', { type: 'button', class: 'back', 'aria-label': 'Retour', on: { click: async () => { if (await leave()) render(); } } }, '‹'),
-      h('div', {}, h('div', { class: 'head-title', text: title }), sub ? h('div', { class: 'head-sub', text: sub }) : null));
+      h('div', {}, h('div', { class: 'head-title', text: title }),
+        [].concat(sub || []).filter(Boolean).map(t => h('div', { class: 'head-sub', text: t }))));
   }
 
   /* ---------- Rendu ---------- */
   function render() {
+    document.body.classList.toggle('compact', S.view !== 'list');
     renderHeader();
     renderAlert();
     document.querySelectorAll('.tab').forEach(t => {
@@ -269,6 +273,9 @@
       .forEach(m => sel.appendChild(h('option', { value: m, text: U.monthShort(m) })));
     sel.value = ms.find(m => sameMonth(m, S.mois)) || '';
     sel.disabled = !S.op || S.view !== 'list' || S.tab !== 'paiements';
+    const total = S.op ? groupsOfMonth().reduce((a, g) => a + U.num(g.agg.montant_ttc_declare), 0) : 0;
+    $('ctx-total').textContent = S.op ? U.fmtMoney(U.round2(total)) + ' €' : '';
+    $('ctx-mois-txt').textContent = S.op && S.tab === 'paiements' && S.view === 'form' ? U.monthShort(S.mois) : '';
   }
 
   /* Bandeau : situations de l'opération chargées sans date de réception */
@@ -289,7 +296,8 @@
     el.hidden = !rows.length || S.view === 'dates';
     if (!rows.length) return;
     const n = bySituation(rows).length;
-    el.appendChild(h('span', { class: 'alert-text', text: `${plural(n, 'situation')} sans date de réception : ${n > 1 ? 'leurs' : 'ses'} paiements n’apparaissent dans aucun mois.` }));
+    el.title = `${n > 1 ? 'Leurs' : 'Ses'} paiements ne sont rattachés à aucun mois du tableau de bord.`;
+    el.appendChild(h('span', { class: 'alert-text', text: `${plural(n, 'situation')} sans date de réception` }));
     el.appendChild(btn('Compléter', async () => { if (await leave()) openDates(); }, 'small'));
   }
 
@@ -341,9 +349,8 @@
     if (!S.t[T.paiements]) { v.appendChild(h('p', { class: 'empty', text: `Table ${T.paiements} introuvable dans ce classeur.` })); return; }
     if (!S.op) { v.appendChild(h('p', { class: 'empty', text: 'Ouvrez l’onglet d’une opération : le panneau affichera ses paiements.' })); return; }
     const groups = groupsOfMonth();
-    const total = groups.reduce((a, g) => a + U.num(g.agg.montant_ttc_declare), 0);
     v.appendChild(h('div', { class: 'bar' },
-      h('span', { class: 'bar-text', text: groups.length ? `${plural(groups.length, 'entreprise')} — ${U.fmtMoney(U.round2(total))} € TTC` : '' }),
+      h('span', { class: 'bar-text', text: groups.length ? `${plural(groups.length, 'entreprise payée', 'entreprises payées')}` : '' }),
       btn('Ajouter une ligne', () => openPaiement(null), 'primary small')));
     if (!groups.length) {
       v.appendChild(h('p', { class: 'empty', text: 'Aucun paiement pour ce mois. Choisissez un autre mois ou ajoutez une ligne.' }));
@@ -359,7 +366,7 @@
     Object.keys(byLot).sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })).forEach(k => {
       const b = byLot[k];
       b.items.sort((x, y) => (x.type === 'Sous-traitant') - (y.type === 'Sous-traitant') || String(x.entreprise).localeCompare(String(y.entreprise), 'fr'));
-      v.appendChild(h('div', { class: 'grp', text: b.lot || 'Lot non renseigné' }));
+      v.appendChild(lotHead(b.lot));
       b.items.forEach(g => v.appendChild(h('button', {
         type: 'button', class: 'item' + (g.type === 'Sous-traitant' ? ' st' : ''), on: { click: () => openPaiement(g) }
       },
@@ -369,8 +376,18 @@
     });
   }
   function meta(g) {
-    const sit = g.situations.length > 1 ? `situations ${g.situations.join(', ')}` : `situation ${g.situations[0] || '?'}`;
-    return `${g.type || ''} — ${sit}` + (g.rows.length > 1 ? ` — ${g.rows.length} lignes cumulées` : '');
+    const sit = g.situations.length > 1 ? `situations ${g.situations.join(' et ')}` : `situation ${g.situations[0] || '?'}`;
+    return [g.type, sit, g.rows.length > 1 ? `${g.rows.length} lignes cumulées` : ''].filter(Boolean).join(', ');
+  }
+  /* « LOT 08 - PLÂTRERIE » : numéro dans une étiquette, puis le nom */
+  function lotParts(lot) {
+    const m = /^\s*LOT\s*0*(\d+\s*[A-Z]?)\s*[-–:]\s*(.+)$/i.exec(String(lot || ''));
+    return m ? { n: m[1].replace(/\s+/g, '').padStart(2, '0'), name: m[2].trim() } : { n: '', name: String(lot || '') };
+  }
+  function lotHead(lot) {
+    const p = lotParts(lot);
+    return h('div', { class: 'grp', title: lot || '' }, p.n ? h('span', { class: 'lot-n', text: p.n }) : null,
+      h('span', { class: 'lot-name', text: p.name || 'Lot non renseigné' }));
   }
 
   /* Fiche d'une entreprise pour le mois (montants cumulés), ou nouvelle ligne.
@@ -390,7 +407,7 @@
       });
       S.form = F;
       v.appendChild(head(isNew ? 'Nouvelle ligne de paiement' : (g.entreprise || 'Paiement'),
-        isNew ? `${op} — ${U.monthShort(mois)}` : `${g.lot || ''} — ${meta(g)}`));
+        isNew ? `${op}, ${U.monthShort(mois)}` : [g.lot || '', meta(g)]));
       const hint = h('div', { class: 'hint' });
       function dateHint() {
         const m = U.monthFromSerial(F.values['Date_Réception']);
@@ -512,7 +529,7 @@
     const op = S.op;
     S.view = 'dates';
     S.viewFn = function (v) {
-      v.appendChild(head('Dates de réception manquantes', op));
+      v.appendChild(head('Dates de réception manquantes'));
       const groups = bySituation(missingDates(op));
       if (!groups.length) { v.appendChild(h('p', { class: 'empty', text: 'Toutes les situations de cette opération ont une date de réception.' })); return; }
       v.appendChild(h('div', { class: 'sec' }, h('p', { class: 'intro', text: 'La date de réception rattache les paiements d’une situation à un mois du tableau de bord.' })));
@@ -523,7 +540,7 @@
         const sits = U.uniq(g.rows.map(r => U.display(r['N°_Situation'], 'int'))).filter(Boolean);
         v.appendChild(h('div', { class: 'sec' },
           h('h3', { class: 'wrap', text: g.label }),
-          h('p', { class: 'hint', text: `${ents.join(', ')}${sits.length ? ' — situation ' + sits.join(', ') : ''} — ${plural(g.rows.length, 'ligne')}` }),
+          h('p', { class: 'hint', text: [ents.join(', '), sits.length ? 'situation ' + sits.join(' et ') : '', plural(g.rows.length, 'ligne')].filter(Boolean).join(', ') }),
           h('div', { class: 'date-row' }, input, btn('Enregistrer', () => saveDate(g, input.value), 'primary')),
           proposed ? h('p', { class: 'hint', text: 'Date proposée d’après le nom du fichier : à vérifier.' }) : null));
       });
@@ -563,24 +580,27 @@
     if (S.op) {
       const lots = records(T.marches).filter(r => U.same(r.Operation, S.op))
         .sort((a, b) => String(a.Denomination_Lot).localeCompare(String(b.Denomination_Lot), 'fr', { numeric: true }));
-      v.appendChild(h('div', { class: 'bar' }, h('span', { class: 'bar-title', text: 'Lots' }), btn('Ajouter un lot', () => openRef('lot'), 'small')));
+      v.appendChild(h('div', { class: 'bar' }, h('span', { class: 'bar-title' }, 'Lots', h('span', { class: 'count', text: lots.length || '' })), btn('Ajouter un lot', () => openRef('lot'), 'small')));
       if (!lots.length) v.appendChild(h('p', { class: 'empty', text: 'Aucun lot pour cette opération.' }));
       lots.forEach(r => v.appendChild(h('button', { type: 'button', class: 'item', on: { click: () => openRef('lot', null, r) } },
-        h('span', { class: 'item-main' }, h('span', { class: 'item-name', text: r.Denomination_Lot }), h('span', { class: 'item-meta', text: r['Type de révision'] || '' })),
-        h('span', { class: 'item-amount num', text: U.fmtMoney(U.round2(baseHT(r))) }))));
+        h('span', { class: 'lot-n', text: lotParts(r.Denomination_Lot).n || '–' }),
+        h('span', { class: 'item-main' }, h('span', { class: 'item-name', text: lotParts(r.Denomination_Lot).name }), h('span', { class: 'item-meta', text: r['Type de révision'] || '' })),
+        h('span', { class: 'item-amount num' }, U.fmtMoney(U.round2(baseHT(r))), h('span', { class: 'unit', text: 'HT' })))));
 
       const ents = records(T.entreprises).filter(r => U.same(r.Operation, S.op));
-      v.appendChild(h('div', { class: 'bar bar-sep' }, h('span', { class: 'bar-title', text: 'Entreprises' }), btn('Ajouter une entreprise', () => openRef('entreprise'), 'small')));
+      v.appendChild(h('div', { class: 'bar bar-sep' }, h('span', { class: 'bar-title' }, 'Entreprises', h('span', { class: 'count', text: ents.length || '' })), btn('Ajouter une entreprise', () => openRef('entreprise'), 'small')));
       if (!ents.length) v.appendChild(h('p', { class: 'empty', text: 'Aucune entreprise pour cette opération.' }));
       const byLot = {};
       ents.forEach(r => { (byLot[r.Denomination_Lot || ''] = byLot[r.Denomination_Lot || ''] || []).push(r); });
       Object.keys(byLot).sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })).forEach(lot => {
-        v.appendChild(h('div', { class: 'grp', text: lot || 'Lot non renseigné' }));
-        byLot[lot].sort((x, y) => (x.Type === 'Sous-traitant') - (y.Type === 'Sous-traitant') || String(x.Entreprise).localeCompare(String(y.Entreprise), 'fr'))
+        v.appendChild(lotHead(lot));
+        // Chaque mandataire suivi de ses sous-traitants
+        const mandOf = r => String(r.Type === 'Sous-traitant' ? r.Mandataire : r.Entreprise);
+        byLot[lot].sort((x, y) => mandOf(x).localeCompare(mandOf(y), 'fr') || (x.Type === 'Sous-traitant') - (y.Type === 'Sous-traitant') || String(x.Entreprise).localeCompare(String(y.Entreprise), 'fr'))
           .forEach(r => v.appendChild(h('button', { type: 'button', class: 'item' + (r.Type === 'Sous-traitant' ? ' st' : ''), on: { click: () => openRef('entreprise', null, r) } },
             h('span', { class: 'item-main' }, h('span', { class: 'item-name', text: r.Entreprise || '?' }),
-              h('span', { class: 'item-meta', text: r.Type === 'Sous-traitant' ? `Sous-traitant de ${r.Mandataire || '?'}` : (r.Type || '') })),
-            h('span', { class: 'item-amount num', text: U.fmtMoney(U.round2(baseHT(r))) }))));
+              h('span', { class: 'item-meta', text: r.Type === 'Sous-traitant' ? [r['Nature des prestations ST'] || 'Sous-traitant', U.same(r['Autoliquidation (OUI/NON)'], 'OUI') ? 'autoliquidation' : ''].filter(Boolean).join(', ') : (r.Type || '') })),
+            h('span', { class: 'item-amount num' }, U.fmtMoney(U.round2(baseHT(r))), h('span', { class: 'unit', text: 'HT' })))));
       });
     } else {
       v.appendChild(h('p', { class: 'empty', text: 'Ouvrez l’onglet d’une opération pour voir ses lots et ses entreprises.' }));
@@ -595,7 +615,7 @@
     S.viewFn = function (v) {
       const titles = { operation: 'Nouvelle opération', lot: 'Nouveau lot', entreprise: 'Nouvelle entreprise' };
       v.appendChild(head(isEdit ? String(rec[REF[kind].name] || '') : titles[kind],
-        isEdit ? (kind === 'entreprise' ? `${rec.Operation} — ${rec.Denomination_Lot || ''}` : rec.Operation) : ''));
+        isEdit ? (kind === 'entreprise' ? (rec.Denomination_Lot || '') : (rec['Type de révision'] || '')) : ''));
       let values;
       if (isEdit) { values = Object.assign({}, rec._base); }
       else {
